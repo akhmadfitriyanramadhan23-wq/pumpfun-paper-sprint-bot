@@ -138,7 +138,12 @@ class Bot:
 
     @staticmethod
     def price(curve):
-        if curve is None or curve.virtual_token_reserves <= 0:
+        # Both reserves must be positive: a drained/degenerate curve with a
+        # zero quote reserve would otherwise report price 0 and poison the
+        # momentum, peak and gain calculations downstream.
+        if curve is None:
+            return None
+        if curve.virtual_token_reserves <= 0 or curve.virtual_quote_reserves <= 0:
             return None
         return curve.virtual_quote_reserves / curve.virtual_token_reserves
 
@@ -206,7 +211,11 @@ class Bot:
             elif kind == "TradeEvent":
                 c.last_trade_slot = slot
                 sol = int(e.get("sol_amount") or e.get("quote_amount") or 0)
-                c.flow.append((slot, bool(e.get("is_buy")), sol, e.get("user", "")))
+                # Ignore zero/negative-size trades in the flow window: they
+                # carry no money, yet a zero-size "buyer" would still inflate
+                # the distinct-buyer count that the entry filter relies on.
+                if sol > 0:
+                    c.flow.append((slot, bool(e.get("is_buy")), sol, e.get("user", "")))
                 curve = state.curves.get(mint)
                 p = self.price(curve)
                 if p:
